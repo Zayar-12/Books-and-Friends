@@ -72,3 +72,12 @@ NOTIFY pgrst, 'reload schema';
 - `npm run preview` — preview the production build
 
 The Supabase publishable key is intended for use in the browser. Keep privileged keys, such as a service-role key, out of all client files and environment variables prefixed with `VITE_`.
+
+## Deploy to Vercel
+
+1. Import this GitHub repository into Vercel. Leave the project root at the repository root; Vercel detects Vite automatically.
+2. Set the build command to `npm run build` and the output directory to `dist`.
+3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as Vercel environment variables for the environments you use.
+4. Deploy the project. In Supabase Auth URL Configuration, set the deployed site as the Site URL and add its URL to the allowed redirect URLs.
+
+Use the Supabase publishable key only. Never add a service-role or secret key to Vercel client-side environment variables.
