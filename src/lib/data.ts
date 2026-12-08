@@ -16,6 +16,7 @@ export type SessionSummary = {
   description: string | null
   created_at: string
   creator_name: string
+  creator_avatar_url: string | null
   chapter_count: number
   participant_count: number
   is_member: boolean
@@ -31,12 +32,14 @@ export type SessionPage = {
 export type SessionParticipant = {
   user_id: string
   display_name: string
+  avatar_url: string | null
   completed_chapter_count: number
   is_current_user: boolean
 }
 
 export type SessionComment = CommentRow & {
   author_name: string
+  author_avatar_url: string | null
   reactions: ReactionRow[]
 }
 
@@ -68,10 +71,11 @@ export async function getSessionSummaries(offset = 0, myReading = false): Promis
   if (rows.length === 0) return { sessions: [], hasMore: false }
 
   const creatorIds = [...new Set(rows.map((session) => session.creator_id))]
-  const profilesResult = await client.from('profiles').select('id, display_name').in('id', creatorIds)
+  const profilesResult = await client.from('profiles').select('id, display_name, avatar_url').in('id', creatorIds)
   if (profilesResult.error) throw profilesResult.error
 
   const profileNames = new Map(profilesResult.data.map((profile) => [profile.id, profile.display_name]))
+  const profileAvatars = new Map(profilesResult.data.map((profile) => [profile.id, profile.avatar_url]))
   return {
     sessions: rows.map((row) => ({
       id: row.session_id,
@@ -81,6 +85,7 @@ export async function getSessionSummaries(offset = 0, myReading = false): Promis
       description: row.description,
       created_at: row.created_at,
       creator_name: profileNames.get(row.creator_id) ?? 'Reader',
+      creator_avatar_url: profileAvatars.get(row.creator_id) ?? null,
       chapter_count: row.chapter_count,
       participant_count: row.participant_count,
       is_member: row.is_member,
@@ -148,15 +153,17 @@ export async function getSessionDetail(sessionId: string, user: User): Promise<S
   const uniqueProfileIds = [...new Set(profileIds)]
   const { data: profiles, error: profilesError } = await client
     .from('profiles')
-    .select('id, display_name')
+    .select('id, display_name, avatar_url')
     .in('id', uniqueProfileIds)
   if (profilesError) throw profilesError
 
   const profileNames = new Map(profiles.map((profile) => [profile.id, profile.display_name]))
+  const profileAvatars = new Map(profiles.map((profile) => [profile.id, profile.avatar_url]))
   const chapterCount = chaptersResult.data.length
   const participants = members.map((member) => ({
     user_id: member.user_id,
     display_name: profileNames.get(member.user_id) ?? 'Reader',
+    avatar_url: profileAvatars.get(member.user_id) ?? null,
     completed_chapter_count:
       progressRows.find((progress) => progress.user_id === member.user_id)?.completed_chapter_count ?? 0,
     is_current_user: member.user_id === user.id,
@@ -164,6 +171,7 @@ export async function getSessionDetail(sessionId: string, user: User): Promise<S
   const comments: SessionComment[] = commentRows.map((comment) => ({
     ...comment,
     author_name: profileNames.get(comment.author_id) ?? 'Reader',
+    author_avatar_url: profileAvatars.get(comment.author_id) ?? null,
     reactions: reactionRows.filter((reaction) => reaction.comment_id === comment.id),
   }))
 
@@ -176,6 +184,7 @@ export async function getSessionDetail(sessionId: string, user: User): Promise<S
       description: session.description,
       created_at: session.created_at,
       creator_name: profileNames.get(session.creator_id) ?? 'Reader',
+      creator_avatar_url: profileAvatars.get(session.creator_id) ?? null,
       chapter_count: summary?.chapter_count ?? chapterCount,
       participant_count: summary?.participant_count ?? activeMemberships.length,
       is_member: isMember,
@@ -297,13 +306,88 @@ export async function reportContent(input: {
   if (error) throw error
 }
 
-export async function updateDisplayName(userId: string, displayName: string) {
-  const { data, error } = await requireSupabase()
+function getOwnAvatarObjectPath(client: NonNullable<typeof supabase>, avatarUrl: string | null, userId: string) {
+  if (!avatarUrl) return null
+  try {
+    const bucketUrl = new URL(client.storage.from('avatars').getPublicUrl('').data.publicUrl)
+    const imageUrl = new URL(avatarUrl)
+    const prefix = bucketUrl.pathname.endsWith('/') ? bucketUrl.pathname : `${bucketUrl.pathname}/`
+    if (!imageUrl.pathname.startsWith(prefix)) return null
+    const path = decodeURIComponent(imageUrl.pathname.slice(prefix.length))
+    return path.startsWith(`${userId}/`) ? path : null
+  } catch {
+    return null
+  }
+}
+
+export async function updateProfile(input: {
+  userId: string
+  displayName: string
+  avatarFile: File | null
+  currentAvatarUrl: string | null
+  removeAvatar: boolean
+}): Promise<{ avatarUrl: string | null; warning?: string }> {
+  const client = requireSupabase()
+  const storage = client.storage.from('avatars')
+  const extensions: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+  }
+  let uploadedPath: string | null = null
+  let avatarUrl = input.currentAvatarUrl
+
+  if (input.avatarFile) {
+    const extension = extensions[input.avatarFile.type]
+    if (!extension) throw new Error('Choose a JPEG, PNG, or WebP image.')
+    if (input.avatarFile.size > 2 * 1024 * 1024) throw new Error('Choose an image smaller than 2 MB.')
+
+    uploadedPath = `${input.userId}/${crypto.randomUUID()}.${extension}`
+    const { error: uploadError } = await storage.upload(uploadedPath, input.avatarFile, {
+      cacheControl: '3600',
+      contentType: input.avatarFile.type,
+      upsert: false,
+    })
+    if (uploadError) throw uploadError
+
+    const publicUrl = new URL(storage.getPublicUrl(uploadedPath).data.publicUrl)
+    publicUrl.searchParams.set('v', Date.now().toString())
+    avatarUrl = publicUrl.toString()
+  } else if (input.removeAvatar) {
+    avatarUrl = null
+  }
+
+  const update = client
     .from('profiles')
-    .update({ display_name: displayName.trim() })
-    .eq('id', userId)
-    .select('id')
+    .update({
+      display_name: input.displayName.trim(),
+      ...((input.avatarFile || input.removeAvatar) ? { avatar_url: avatarUrl } : {}),
+    })
+    .eq('id', input.userId)
+    .select('id, avatar_url')
     .single()
-  if (error) throw error
+  const { data, error } = await update
+  if (error) {
+    if (uploadedPath) {
+      const { error: cleanupError } = await storage.remove([uploadedPath])
+      if (cleanupError) {
+        throw new Error(`${error.message} The uploaded avatar could not be cleaned up: ${cleanupError.message}`)
+      }
+    }
+    throw error
+  }
   if (!data) throw new Error('Your profile was not updated.')
+
+  const oldPath = getOwnAvatarObjectPath(client, input.currentAvatarUrl, input.userId)
+  if ((uploadedPath || input.removeAvatar) && oldPath && oldPath !== uploadedPath) {
+    const { error: cleanupError } = await storage.remove([oldPath])
+    if (cleanupError) {
+      return {
+        avatarUrl: data.avatar_url,
+        warning: `Your profile was saved, but the previous avatar could not be deleted: ${cleanupError.message}`,
+      }
+    }
+  }
+
+  return { avatarUrl: data.avatar_url }
 }

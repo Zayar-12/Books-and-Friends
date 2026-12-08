@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { BookOpen, LoaderCircle, X } from 'lucide-react'
 import { createSession } from '../lib/data'
+import { getErrorMessage } from '../lib/errors'
 
 type Props = {
   onClose: () => void
@@ -30,7 +31,14 @@ export function CreateSessionModal({ onClose, onCreated }: Props) {
       if (!sessionId) throw new Error('The session was created, but its ID was not returned.')
       await onCreated(sessionId)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not create the reading session.')
+      const message = getErrorMessage(caught, 'Could not create the reading session.')
+      if (message.includes('create_reading_session') && message.toLowerCase().includes('schema cache')) {
+        setError(
+          "Supabase cannot find the session-creation function. Apply the initial database migration if needed, then run `NOTIFY pgrst, 'reload schema';` in the SQL Editor.",
+        )
+      } else {
+        setError(message)
+      }
     } finally {
       setBusy(false)
     }

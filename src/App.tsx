@@ -35,29 +35,39 @@ import {
   reportContent,
   toggleReaction,
   updateComment,
-  updateDisplayName,
+  updateProfile,
   updateProgress,
   type SessionComment,
   type SessionDetail,
   type SessionSummary,
 } from './lib/data'
+import { getErrorMessage } from './lib/errors'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import './App.css'
 
 type View = 'discover' | 'my-reading'
 
-function messageFrom(error: unknown) {
-  if (error instanceof Error) {
-    if (error.message.includes('Could not find the table') || error.message.includes('does not exist')) {
-      return 'The Books & Friends database is not set up yet. Apply the migration in web/supabase/migrations, then refresh.'
-    }
-    return error.message
+function messageFrom(error: unknown, fallback = 'Something went wrong. Please try again.') {
+  const message = getErrorMessage(error, fallback)
+  if (message.includes('Could not find the table') || message.includes('does not exist') || message.includes('Could not find the function')) {
+    return 'The Books & Friends database may not be set up yet. Apply the migration in web/supabase/migrations, then refresh.'
   }
-  return 'Something went wrong. Please try again.'
+  return message
 }
 
 function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('') || 'R'
+}
+
+function Avatar({ name, url, className = '' }: { name: string; url: string | null; className?: string }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  return (
+    <span aria-hidden="true" className={`avatar ${className}`}>
+      {url && failedUrl !== url
+        ? <img alt="" onError={() => setFailedUrl(url)} src={url} />
+        : initials(name)}
+    </span>
+  )
 }
 
 function formatDate(value: string) {
@@ -114,7 +124,7 @@ function SessionCard({ session, onOpen, index }: {
           <span><BookOpenCheck size={15} /> {session.chapter_count} chapters</span>
         </div>
         <div className="session-card-footer">
-          <span className="creator-label"><span className="avatar avatar-small">{initials(session.creator_name)}</span> Started by {session.creator_name}</span>
+          <span className="creator-label"><Avatar className="avatar-small" name={session.creator_name} url={session.creator_avatar_url} /> Started by {session.creator_name}</span>
           <button className="card-open-button" onClick={onOpen} type="button" aria-label={`View ${session.title}`}>
             <ChevronRight size={18} />
           </button>
@@ -242,7 +252,7 @@ function CommentItem({ comment, userId, onReact, onEdit, onDelete, onReport }: {
 
   return (
     <article className="comment-item">
-      <span className="avatar">{initials(comment.author_name)}</span>
+      <Avatar name={comment.author_name} url={comment.author_avatar_url} />
       <div className="comment-content">
         <div className="comment-heading">
           <div className="comment-byline"><strong>{comment.author_name}</strong><time dateTime={comment.created_at}>{formatDate(comment.created_at)}</time></div>
@@ -309,10 +319,11 @@ function CommentItem({ comment, userId, onReact, onEdit, onDelete, onReport }: {
   )
 }
 
-function SessionDetailView({ detail, user, displayName, busy, onBack, onJoin, onLeave, onProgress, onPost, onReact, onEdit, onDelete, onReport }: {
+function SessionDetailView({ detail, user, displayName, profileAvatarUrl, busy, onBack, onJoin, onLeave, onProgress, onPost, onReact, onEdit, onDelete, onReport }: {
   detail: SessionDetail
   user: User
   displayName: string
+  profileAvatarUrl: string | null
   busy: boolean
   onBack: () => void
   onJoin: () => Promise<boolean>
@@ -359,7 +370,7 @@ function SessionDetailView({ detail, user, displayName, busy, onBack, onJoin, on
           <h1>{detail.session.title}</h1>
           <p className="detail-author">by {detail.session.author}</p>
           {detail.session.description && <p className="detail-description">{detail.session.description}</p>}
-          <div className="detail-created">Started by <span className="avatar avatar-tiny">{initials(detail.session.creator_name)}</span> <strong>{detail.session.creator_name}</strong><span className="detail-dot">·</span><time dateTime={detail.session.created_at}>{formatDate(detail.session.created_at)}</time></div>
+          <div className="detail-created">Started by <Avatar className="avatar-tiny" name={detail.session.creator_name} url={detail.session.creator_avatar_url} /> <strong>{detail.session.creator_name}</strong><span className="detail-dot">·</span><time dateTime={detail.session.created_at}>{formatDate(detail.session.created_at)}</time></div>
           <div className="detail-actions">
             {detail.session.is_member ? (
               <button className="button button-secondary" disabled={busy} onClick={() => {
@@ -391,7 +402,7 @@ function SessionDetailView({ detail, user, displayName, busy, onBack, onJoin, on
               <>
                 <div className="my-progress-card">
                   <div className="my-progress-top">
-                    <div className="participant-identity"><span className="avatar">{initials(displayName)}</span><div><strong>Your progress</strong><small>{currentProgress} of {detail.chapters.length} chapters</small></div></div>
+                    <div className="participant-identity"><Avatar name={displayName} url={profileAvatarUrl} /><div><strong>Your progress</strong><small>{currentProgress} of {detail.chapters.length} chapters</small></div></div>
                     <label className="progress-select">
                       <span className="sr-only">Chapters completed</span>
                       <select disabled={busy} onChange={(event) => void onProgress(Number(event.target.value))} value={currentProgress}>
@@ -414,7 +425,7 @@ function SessionDetailView({ detail, user, displayName, busy, onBack, onJoin, on
                       : 0
                     return (
                       <div className="participant-row" key={participant.user_id}>
-                        <div className="participant-row-name"><span className="avatar avatar-small">{initials(participant.display_name)}</span><strong>{participant.is_current_user ? 'You' : participant.display_name}</strong></div>
+                        <div className="participant-row-name"><Avatar className="avatar-small" name={participant.display_name} url={participant.avatar_url} /><strong>{participant.is_current_user ? 'You' : participant.display_name}</strong></div>
                         <div className="participant-progress">
                           <div className="progress-track progress-track-small"><span className="progress-fill" style={{ width: `${participantPercent}%` }} /></div>
                           <small>{participant.completed_chapter_count}/{detail.chapters.length}</small>
@@ -507,6 +518,7 @@ function App() {
   const [authChecking, setAuthChecking] = useState(isSupabaseConfigured)
   const [user, setUser] = useState<User | null>(null)
   const [profileName, setProfileName] = useState('')
+  const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null)
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [hasMoreSessions, setHasMoreSessions] = useState(false)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
@@ -533,6 +545,7 @@ function App() {
       if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true)
       if (!session?.user) {
         setProfileName('')
+        setProfileAvatarUrl(null)
         setSessions([])
         setHasMoreSessions(false)
         setLoadingSessions(false)
@@ -560,10 +573,11 @@ function App() {
     try {
       const [sessionPage, profileResult] = await Promise.all([
         getSessionSummaries(0, myReading),
-        client.from('profiles').select('display_name').eq('id', user.id).single(),
+        client.from('profiles').select('display_name, avatar_url').eq('id', user.id).single(),
       ])
       if (profileResult.error) throw profileResult.error
       setProfileName(profileResult.data.display_name)
+      setProfileAvatarUrl(profileResult.data.avatar_url)
       setSessions(sessionPage.sessions)
       setHasMoreSessions(sessionPage.hasMore)
     } finally {
@@ -723,6 +737,7 @@ function App() {
               busy={busy}
               detail={detail}
               displayName={displayName}
+              profileAvatarUrl={profileAvatarUrl}
               onBack={() => { setActiveSessionId(null); setDetail(null); setError('') }}
               onDelete={(commentId) => runMutation(() => deleteComment(commentId))}
               onEdit={(commentId, body) => runMutation(() => updateComment(commentId, body))}
@@ -769,7 +784,7 @@ function App() {
           <span>Keep reading at your own pace.</span>
         </div>
         <div className="sidebar-profile">
-          <span className="avatar">{initials(displayName)}</span>
+          <Avatar name={displayName} url={profileAvatarUrl} />
           <div className="profile-info"><strong>{displayName}</strong><small>Reader</small></div>
           <button aria-label="Edit profile" className="quiet-icon-button edit-profile-button" onClick={() => setProfileOpen(true)} type="button"><Pencil size={15} /></button>
           <button aria-label="Sign out" className="quiet-icon-button sign-out-button" onClick={() => void handleSignOut()} type="button"><LogOut size={17} /></button>
@@ -851,13 +866,29 @@ function App() {
       )}
       {profileOpen && (
         <ProfileModal
+          avatarUrl={profileAvatarUrl}
           displayName={displayName}
           onClose={() => setProfileOpen(false)}
-          onSave={async (name) => {
-            const success = await runMutation(() => updateDisplayName(user.id, name))
-            if (!success) throw new Error('Your profile could not be saved. Please try again.')
-            setProfileName(name)
-            return success
+          onSave={async (name, avatarFile, removeAvatar) => {
+            let saveError: unknown = null
+            const success = await runMutation(async () => {
+              try {
+                const savedProfile = await updateProfile({
+                  userId: user.id,
+                  displayName: name,
+                  avatarFile,
+                  currentAvatarUrl: profileAvatarUrl,
+                  removeAvatar,
+                })
+                setProfileName(name)
+                setProfileAvatarUrl(savedProfile.avatarUrl)
+                if (savedProfile.warning) setError(savedProfile.warning)
+              } catch (caught) {
+                saveError = caught
+                throw caught
+              }
+            })
+            if (!success) throw new Error(messageFrom(saveError, 'Your profile could not be saved. Please try again.'))
           }}
         />
       )}

@@ -175,6 +175,7 @@
   width: 34px;
   height: 34px;
   flex: 0 0 auto;
+  overflow: hidden;
   place-items: center;
   color: #5b654d;
   background: #eee9d9;
@@ -182,6 +183,12 @@
   border-radius: 50%;
   font-size: 11px;
   font-weight: 750;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .avatar-small {
@@ -1858,6 +1865,50 @@
   justify-content: space-between;
   gap: 15px;
   margin-top: 3px;
+}
+
+.profile-avatar-control {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+
+.profile-avatar-preview {
+  width: 64px;
+  height: 64px;
+  font-size: 15px;
+}
+
+.profile-avatar-preview img {
+  border-radius: 50%;
+}
+
+.profile-avatar-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px 13px;
+}
+
+.profile-upload-button {
+  cursor: pointer;
+}
+
+.profile-avatar-control input:focus-visible + .profile-upload-button {
+  outline: 3px solid rgba(112, 145, 110, 0.45);
+  outline-offset: 2px;
+}
+
+.profile-remove-avatar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.profile-avatar-buttons small {
+  flex-basis: 100%;
+  color: #919b91;
+  font-size: 10px;
 }
 
 .modal-footnote {
